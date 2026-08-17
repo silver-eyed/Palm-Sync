@@ -36,7 +36,9 @@ final class AppStore {
 
     @ObservationIgnored private var database: LocalDatabase?
     @ObservationIgnored private var isDatabaseAttached = false
+    @ObservationIgnored private var usbWatcher: PalmUSBWatcher?
     @ObservationIgnored private let logger = Logger(subsystem: "br.com.ferrarezi.palm-sync", category: "store")
+    @ObservationIgnored static let realDeviceID = UUID(uuidString: "11111111-2222-3333-4444-555555555555") ?? UUID()
 
     init(
         devices: [PalmDevice],
@@ -112,6 +114,112 @@ final class AppStore {
         guard let index = tasks.firstIndex(where: { $0.id == task.id }) else { return }
         tasks[index].isDone.toggle()
         persist(tasks[index], in: .tasks)
+    }
+}
+
+// MARK: - Real USB device (pilot-link)
+
+extension AppStore {
+    /// Starts polling for a physically connected Palm device over USB and
+    /// keeps `devices` in sync with reality. Safe to call more than once.
+    func startDeviceWatcher() {
+        guard usbWatcher == nil else { return }
+        let watcher = PalmUSBWatcher()
+        watcher.onConnectionChange = { [weak self] connected, name, serial in
+            Task { @MainActor in
+                self?.handleUSBDeviceChange(connected: connected, name: name, serial: serial)
+            }
+        }
+        watcher.start()
+        usbWatcher = watcher
+    }
+
+    private func handleUSBDeviceChange(connected: Bool, name: String?, serial: String?) {
+        if connected {
+            let connectionLabel = "USB" + (serial.map { " \u{2022} \($0)" } ?? "")
+            if let index = devices.firstIndex(where: { $0.id == Self.realDeviceID }) {
+                devices[index].connection = connectionLabel
+            } else {
+                logger.info("USB watcher: real Palm device detected — name=\(name ?? "?", privacy: .public) serial=\(serial ?? "?", privacy: .public)")
+                let device = PalmDevice(
+                    id: Self.realDeviceID,
+                    name: name ?? "Palm Device",
+                    model: "Palm OS 5.x (Garnet)",
+                    userID: LocalizedLabel(ptBR: "Aguardando sync", en: "Waiting to sync"),
+                    connection: connectionLabel,
+                    lastSync: nil,
+                    state: .ready,
+                    battery: 0
+                )
+                devices.insert(device, at: 0)
+                selectedDeviceID = device.id
+            }
+        } else {
+            if devices.contains(where: { $0.id == Self.realDeviceID }) {
+                logger.info("USB watcher: real Palm device disconnected")
+            }
+            devices.removeAll { $0.id == Self.realDeviceID }
+            if selectedDeviceID == Self.realDeviceID {
+                selectedDeviceID = devices.first?.id
+            }
+        }
+    }
+
+    /// Runs a real backup over USB via pilot-link and imports the resulting
+    /// PDB files through the existing PDB import pipeline. The device must
+    /// be on its HotSync screen before calling this.
+    func syncNow() async {
+        guard let deviceIndex = devices.firstIndex(where: { $0.id == Self.realDeviceID }),
+              devices[deviceIndex].state != .syncing else { return }
+
+        devices[deviceIndex].state = .syncing
+        let run = SyncRun(
+            id: UUID(),
+            startedAt: .now,
+            title: LocalizedLabel(ptBR: "Sincronismo USB", en: "USB sync"),
+            status: .syncing,
+            summary: LocalizedLabel(ptBR: "Backup via pilot-link", en: "Backup via pilot-link"),
+            changes: 0
+        )
+        syncRuns.insert(run, at: 0)
+        persist(run, in: .syncRuns)
+
+        do {
+            let backupDir = FileManager.default.temporaryDirectory
+                .appendingPathComponent("PalmSyncBackup-\(Int(Date().timeIntervalSince1970))")
+            let files = try await PilotLinkBridge.backup(to: backupDir)
+            for file in files {
+                importPalmBackup(from: file)
+            }
+
+            if let index = devices.firstIndex(where: { $0.id == Self.realDeviceID }) {
+                devices[index].state = .ready
+                devices[index].lastSync = .now
+            }
+            if let index = syncRuns.firstIndex(where: { $0.id == run.id }) {
+                syncRuns[index].status = .ready
+                syncRuns[index].summary = LocalizedLabel(
+                    ptBR: "\(files.count) bancos de dados importados",
+                    en: "\(files.count) databases imported"
+                )
+                syncRuns[index].changes = files.count
+                persist(syncRuns[index], in: .syncRuns)
+            }
+            logger.info("USB sync completed: \(files.count) PDB files imported")
+        } catch {
+            if let index = devices.firstIndex(where: { $0.id == Self.realDeviceID }) {
+                devices[index].state = .warning
+            }
+            if let index = syncRuns.firstIndex(where: { $0.id == run.id }) {
+                syncRuns[index].status = .warning
+                syncRuns[index].summary = LocalizedLabel(
+                    ptBR: "Falha: \(error.localizedDescription)",
+                    en: "Failed: \(error.localizedDescription)"
+                )
+                persist(syncRuns[index], in: .syncRuns)
+            }
+            logger.error("USB sync failed: \(error.localizedDescription)")
+        }
     }
 }
 

@@ -16,3 +16,7 @@ DerivedData/
 .env.*
 !.env.example
 diagnostics/**/*.json
+
+# Local icon-build tooling (Python venv + intermediate PNGs, regenerable)
+.icon_venv/
+icon_build/

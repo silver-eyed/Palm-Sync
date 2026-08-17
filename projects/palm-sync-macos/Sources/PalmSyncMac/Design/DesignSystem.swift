@@ -112,30 +112,16 @@ extension View {
         tint: Color? = nil,
         cornerRadius: CGFloat = PalmTheme.corner
     ) -> some View {
-        if #available(macOS 26.0, *) {
-            let glass = interactive ? Glass.regular.tint(tint).interactive() : Glass.regular.tint(tint)
-            self
-                .glassEffect(glass, in: .rect(cornerRadius: cornerRadius))
-        } else {
-            self
-                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: cornerRadius))
-                .overlay {
-                    RoundedRectangle(cornerRadius: cornerRadius)
-                        .stroke(.white.opacity(0.22), lineWidth: 1)
-                }
-        }
+        self
+            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: cornerRadius))
+            .overlay {
+                RoundedRectangle(cornerRadius: cornerRadius)
+                    .stroke(.white.opacity(0.22), lineWidth: 1)
+            }
     }
 
     @ViewBuilder
     func glassButtonStyle(prominent: Bool = false) -> some View {
-        if #available(macOS 26.0, *) {
-            if prominent {
-                self.buttonStyle(.glassProminent)
-            } else {
-                self.buttonStyle(.glass)
-            }
-        } else {
-            self.buttonStyle(.bordered)
-        }
+        self.buttonStyle(.bordered)
     }
 }

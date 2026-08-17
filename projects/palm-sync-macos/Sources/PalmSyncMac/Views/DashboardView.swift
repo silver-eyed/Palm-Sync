@@ -12,13 +12,7 @@ struct DashboardView: View {
                     symbol: "palm"
                 )
 
-                if #available(macOS 26.0, *) {
-                    GlassEffectContainer(spacing: 18) {
-                        metrics
-                    }
-                } else {
-                    metrics
-                }
+                metrics
 
                 HStack(alignment: .top, spacing: 18) {
                     DeviceFocusPanel()
@@ -95,6 +89,14 @@ private struct DeviceFocusPanel: View {
                         Text(device.lastSync?.formatted(date: .abbreviated, time: .shortened) ?? LocalizedLabel(ptBR: "Sem sync", en: "No sync").text(store.language))
                             .font(.caption)
                             .foregroundStyle(.secondary)
+                        if device.id == AppStore.realDeviceID {
+                            Button {
+                                Task { await store.syncNow() }
+                            } label: {
+                                Label(LocalizedLabel(ptBR: "Sincronizar agora", en: "Sync Now").text(store.language), systemImage: "arrow.triangle.2.circlepath")
+                            }
+                            .disabled(device.state == .syncing)
+                        }
                     }
                 }
             }

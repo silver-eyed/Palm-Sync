@@ -35,11 +35,18 @@ build_bundle() {
   )
 
   BUILD_BINARY="$(cd "$PROJECT_DIR" && swift build --show-bin-path)/$APP_NAME"
+  ICON_SRC="$PROJECT_DIR/Resources/AppIcon.icns"
+  APP_RESOURCES="$APP_CONTENTS/Resources"
 
   rm -rf "$APP_BUNDLE"
   mkdir -p "$APP_MACOS"
   cp "$BUILD_BINARY" "$APP_BINARY"
   chmod +x "$APP_BINARY"
+
+  if [[ -f "$ICON_SRC" ]]; then
+    mkdir -p "$APP_RESOURCES"
+    cp "$ICON_SRC" "$APP_RESOURCES/AppIcon.icns"
+  fi
 
   /usr/bin/plutil -create xml1 "$INFO_PLIST"
   /usr/bin/plutil -insert CFBundleExecutable -string "$APP_NAME" "$INFO_PLIST"
@@ -52,6 +59,9 @@ build_bundle() {
   /usr/bin/plutil -insert LSMinimumSystemVersion -string "$MIN_SYSTEM_VERSION" "$INFO_PLIST"
   /usr/bin/plutil -insert LSApplicationCategoryType -string "public.app-category.productivity" "$INFO_PLIST"
   /usr/bin/plutil -insert NSPrincipalClass -string "NSApplication" "$INFO_PLIST"
+  if [[ -f "$ICON_SRC" ]]; then
+    /usr/bin/plutil -insert CFBundleIconFile -string "AppIcon" "$INFO_PLIST"
+  fi
 
   mkdir -p "$INSTALL_DIR"
   rm -rf "$INSTALLED_APP"

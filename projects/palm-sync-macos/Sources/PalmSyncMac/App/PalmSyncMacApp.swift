@@ -15,6 +15,7 @@ struct PalmSyncMacApp: App {
                 .environment(store)
                 .frame(minWidth: 1120, minHeight: 720)
                 .task { store.attachDatabase() }
+                .task { store.startDeviceWatcher() }
                 .sheet(isPresented: $isAboutPresented) {
                     AboutView()
                         .environment(store)
