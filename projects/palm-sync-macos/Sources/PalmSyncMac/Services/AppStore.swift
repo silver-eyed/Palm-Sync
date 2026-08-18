@@ -343,6 +343,69 @@ extension AppStore {
         }
     }
 
+    /// Imports contacts from a CSV or vCard (.vcf) export — the common
+    /// exchange formats from Apple Contacts, Google, Outlook, and others.
+    func importContactsFile(from url: URL) {
+        do {
+            let needsScope = url.startAccessingSecurityScopedResource()
+            defer { if needsScope { url.stopAccessingSecurityScopedResource() } }
+
+            let parsed = try ContactFileImporter.parse(fileURL: url)
+            let sourcePrefix = "file:\(url.lastPathComponent)"
+
+            let items = parsed.enumerated().map { index, entry -> ContactItem in
+                let sourceRecordID = "\(sourcePrefix):\(index)"
+                let phone = entry.phone ?? ""
+                let email = entry.email ?? ""
+                let fallbackID = contacts.first {
+                    $0.sourceRecordID == nil && ($0.name, $0.phone, $0.email) == (entry.name, phone, email)
+                }?.id
+                return ContactItem(
+                    id: existingID(for: sourceRecordID, in: contacts) ?? fallbackID ?? UUID(),
+                    name: entry.name,
+                    company: LocalizedLabel(ptBR: entry.company ?? "", en: entry.company ?? ""),
+                    phone: phone,
+                    email: email,
+                    source: .local,
+                    needsReview: false,
+                    sourceRecordID: sourceRecordID
+                )
+            }
+
+            let result = mergingImported(items, into: contacts) {
+                ($0.name, $0.phone, $0.email) == ($1.name, $1.phone, $1.email)
+            }
+            contacts = result.items
+            persist(contacts, in: .contacts)
+
+            lastImportSummary = LocalizedLabel(
+                ptBR: "\(result.insertedCount) contatos importados de \(url.lastPathComponent)",
+                en: "\(result.insertedCount) contacts imported from \(url.lastPathComponent)"
+            )
+            syncRuns.insert(
+                SyncRun(
+                    id: UUID(),
+                    startedAt: .now,
+                    title: LocalizedLabel(ptBR: "Importação de contatos", en: "Contact import"),
+                    status: result.insertedCount > 0 ? .ready : .warning,
+                    summary: lastImportSummary ?? LocalizedLabel(ptBR: "Importação", en: "Import"),
+                    changes: result.insertedCount
+                ),
+                at: 0
+            )
+            if let run = syncRuns.first {
+                persist(run, in: .syncRuns)
+            }
+            logger.info("Imported \(result.insertedCount) contacts from \(url.lastPathComponent, privacy: .public)")
+        } catch {
+            lastImportSummary = LocalizedLabel(
+                ptBR: "Falha ao importar contatos: \(error.localizedDescription)",
+                en: "Contact import failed: \(error.localizedDescription)"
+            )
+            logger.error("Contact file import failed: \(error.localizedDescription)")
+        }
+    }
+
     private func apply(content: PalmDatabaseContent, sourcePrefix: String, sourceDate: Date) -> Int {
         switch content {
         case let .addresses(records):

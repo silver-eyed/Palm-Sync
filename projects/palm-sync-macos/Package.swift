@@ -12,8 +12,12 @@ let package = Package(
         .executable(name: "palm-probe", targets: ["PalmProbe"])
     ],
     targets: [
+        .systemLibrary(
+            name: "CSQLite"
+        ),
         .target(
-            name: "PalmSyncCore"
+            name: "PalmSyncCore",
+            dependencies: ["CSQLite"]
         ),
         .executableTarget(
             name: "PalmSyncMac",
@@ -29,7 +33,7 @@ let package = Package(
         ),
         .testTarget(
             name: "PalmSyncCoreTests",
-            dependencies: ["PalmSyncCore"]
+            dependencies: ["PalmSyncCore", "CSQLite"]
         )
     ]
 )

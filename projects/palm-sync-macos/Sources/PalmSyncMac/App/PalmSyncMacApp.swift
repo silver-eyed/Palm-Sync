@@ -6,8 +6,14 @@ struct PalmSyncMacApp: App {
     @State private var store = AppStore.preview
     @State private var isAboutPresented = false
     @State private var isImporterPresented = false
+    @State private var isContactImporterPresented = false
 
     private static let pdbType = UTType(filenameExtension: "pdb") ?? .data
+    private static let contactFileTypes: [UTType] = {
+        var types: [UTType] = [.commaSeparatedText]
+        if let vcf = UTType(filenameExtension: "vcf") { types.append(vcf) }
+        return types
+    }()
 
     var body: some Scene {
         WindowGroup {
@@ -34,6 +40,23 @@ struct PalmSyncMacApp: App {
                         store.lastImportSummary = LocalizedLabel(
                             ptBR: "Não foi possível selecionar o backup: \(error.localizedDescription)",
                             en: "Could not select the backup: \(error.localizedDescription)"
+                        )
+                    }
+                }
+                .fileImporter(
+                    isPresented: $isContactImporterPresented,
+                    allowedContentTypes: Self.contactFileTypes,
+                    allowsMultipleSelection: true
+                ) { result in
+                    switch result {
+                    case let .success(urls):
+                        for url in urls {
+                            store.importContactsFile(from: url)
+                        }
+                    case let .failure(error):
+                        store.lastImportSummary = LocalizedLabel(
+                            ptBR: "Não foi possível selecionar o arquivo: \(error.localizedDescription)",
+                            en: "Could not select the file: \(error.localizedDescription)"
                         )
                     }
                 }
@@ -71,6 +94,11 @@ struct PalmSyncMacApp: App {
                     isImporterPresented = true
                 }
                 .keyboardShortcut("i", modifiers: [.command, .shift])
+
+                Button(LocalizedLabel(ptBR: "Importar contatos (CSV/vCard)…", en: "Import Contacts (CSV/vCard)…").text(store.language)) {
+                    isContactImporterPresented = true
+                }
+                .keyboardShortcut("i", modifiers: [.command, .shift, .option])
             }
         }
     }

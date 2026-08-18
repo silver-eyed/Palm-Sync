@@ -1,5 +1,5 @@
 import Foundation
-import SQLite3
+import CSQLite
 
 /// Local persistence: one SQLite file storing each item as a JSON document
 /// keyed by (collection, id). Keeps the schema flexible while the domain
