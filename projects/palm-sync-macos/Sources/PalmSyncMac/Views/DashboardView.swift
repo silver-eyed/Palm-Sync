@@ -21,6 +21,8 @@ struct DashboardView: View {
                         .frame(maxWidth: .infinity)
                 }
 
+                BluetoothSyncPanel()
+
                 CollectionOverviewPanel()
             }
             .frame(maxWidth: PalmTheme.contentWidth)
@@ -97,6 +99,47 @@ private struct DeviceFocusPanel: View {
                             }
                             .disabled(device.state == .syncing)
                         }
+                    }
+                }
+            }
+        }
+        .padding(18)
+        .glassSurface()
+    }
+}
+
+private struct BluetoothSyncPanel: View {
+    @Environment(AppStore.self) private var store
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Label(LocalizedLabel(ptBR: "Sincronismo Bluetooth", en: "Bluetooth sync").text(store.language), systemImage: "wave.3.right")
+                .font(.headline)
+
+            HStack(alignment: .center, spacing: 18) {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(
+                        store.bluetoothStatus?.text(store.language)
+                            ?? LocalizedLabel(
+                                ptBR: "Sincronize sem cabo: no Palm, abra HotSync e escolha Bluetooth.",
+                                en: "Sync without a cable: on the Palm, open HotSync and choose Bluetooth."
+                            ).text(store.language)
+                    )
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                }
+                Spacer()
+                if store.isBluetoothSyncing {
+                    Button {
+                        store.cancelBluetoothSync()
+                    } label: {
+                        Label(LocalizedLabel(ptBR: "Cancelar", en: "Cancel").text(store.language), systemImage: "xmark.circle")
+                    }
+                } else {
+                    Button {
+                        Task { await store.startBluetoothSync() }
+                    } label: {
+                        Label(LocalizedLabel(ptBR: "Sincronizar via Bluetooth", en: "Sync via Bluetooth").text(store.language), systemImage: "wave.3.right.circle")
                     }
                 }
             }

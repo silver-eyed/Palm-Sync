@@ -21,7 +21,8 @@ let package = Package(
         ),
         .executableTarget(
             name: "PalmSyncMac",
-            dependencies: ["PalmSyncCore"]
+            dependencies: ["PalmSyncCore"],
+            linkerSettings: [.linkedFramework("IOBluetooth")]
         ),
         .executableTarget(
             name: "PalmProbe",

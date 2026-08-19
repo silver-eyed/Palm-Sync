@@ -33,10 +33,13 @@ final class AppStore {
     var syncRuns: [SyncRun]
     var accounts: [IntegrationAccount]
     var lastImportSummary: LocalizedLabel?
+    var isBluetoothSyncing = false
+    var bluetoothStatus: LocalizedLabel?
 
     @ObservationIgnored private var database: LocalDatabase?
     @ObservationIgnored private var isDatabaseAttached = false
     @ObservationIgnored private var usbWatcher: PalmUSBWatcher?
+    @ObservationIgnored private var bluetoothListener: BluetoothHotSyncListener?
     @ObservationIgnored private let logger = Logger(subsystem: "br.com.ferrarezi.palm-sync", category: "store")
     @ObservationIgnored static let realDeviceID = UUID(uuidString: "11111111-2222-3333-4444-555555555555") ?? UUID()
 
@@ -636,5 +639,142 @@ extension AppStore {
                 IntegrationAccount(id: UUID(), provider: LocalizedLabel(ptBR: "Mac local", en: "Local Mac"), symbol: "macbook", status: .ready, detail: LocalizedLabel(ptBR: "Banco SQLite local ativo", en: "Local SQLite database active"), enabledCollections: ["Agenda", "Contatos", "Tarefas", "Notas"])
             ]
         )
+    }
+}
+
+// MARK: - Bluetooth HotSync
+
+extension AppStore {
+    /// Publishes the Bluetooth Serial Port service and waits for the Palm
+    /// device to connect (triggered from the device's own HotSync app, set
+    /// to Bluetooth). Unlike USB sync, this doesn't depend on the device
+    /// being physically plugged in or previously detected — it's a fully
+    /// independent action.
+    func startBluetoothSync() async {
+        guard !isBluetoothSyncing else { return }
+        isBluetoothSyncing = true
+        bluetoothStatus = LocalizedLabel(
+            ptBR: "Aguardando dispositivo Bluetooth (abra HotSync no Palm)...",
+            en: "Waiting for Bluetooth device (open HotSync on the Palm)..."
+        )
+
+        let run = SyncRun(
+            id: UUID(),
+            startedAt: .now,
+            title: LocalizedLabel(ptBR: "Sincronismo Bluetooth", en: "Bluetooth sync"),
+            status: .syncing,
+            summary: bluetoothStatus ?? LocalizedLabel(ptBR: "Bluetooth", en: "Bluetooth"),
+            changes: 0
+        )
+        syncRuns.insert(run, at: 0)
+        persist(run, in: .syncRuns)
+
+        let listener = BluetoothHotSyncListener()
+        bluetoothListener = listener
+
+        do {
+            let transport = try await listener.waitForConnection()
+            try await transport.open()
+
+            bluetoothStatus = LocalizedLabel(
+                ptBR: "Conectado. Lendo bancos de dados...",
+                en: "Connected. Reading databases..."
+            )
+
+            let session = DLPSession(transport: transport)
+            let files = try await Self.performBluetoothBackup(session: session)
+            try await session.endSync()
+
+            for fileData in files {
+                let tempURL = FileManager.default.temporaryDirectory
+                    .appendingPathComponent("btsync-\(UUID().uuidString).pdb")
+                try fileData.write(to: tempURL)
+                importPalmBackup(from: tempURL)
+                try? FileManager.default.removeItem(at: tempURL)
+            }
+
+            if let index = devices.firstIndex(where: { $0.id == Self.realDeviceID }) {
+                devices[index].lastSync = .now
+                if devices[index].state != .syncing {
+                    devices[index].state = .ready
+                }
+            }
+            if let index = syncRuns.firstIndex(where: { $0.id == run.id }) {
+                syncRuns[index].status = .ready
+                syncRuns[index].summary = LocalizedLabel(
+                    ptBR: "\(files.count) bancos sincronizados via Bluetooth",
+                    en: "\(files.count) databases synced via Bluetooth"
+                )
+                syncRuns[index].changes = files.count
+                persist(syncRuns[index], in: .syncRuns)
+            }
+            bluetoothStatus = nil
+            logger.info("Bluetooth sync completed: \(files.count) databases")
+        } catch {
+            if let index = syncRuns.firstIndex(where: { $0.id == run.id }) {
+                syncRuns[index].status = .warning
+                syncRuns[index].summary = LocalizedLabel(
+                    ptBR: "Falha: \(error.localizedDescription)",
+                    en: "Failed: \(error.localizedDescription)"
+                )
+                persist(syncRuns[index], in: .syncRuns)
+            }
+            bluetoothStatus = LocalizedLabel(
+                ptBR: "Falha: \(error.localizedDescription)",
+                en: "Failed: \(error.localizedDescription)"
+            )
+            logger.error("Bluetooth sync failed: \(error.localizedDescription)")
+        }
+
+        listener.stop()
+        bluetoothListener = nil
+        isBluetoothSyncing = false
+    }
+
+    func cancelBluetoothSync() {
+        bluetoothListener?.stop()
+        bluetoothListener = nil
+        isBluetoothSyncing = false
+        bluetoothStatus = nil
+    }
+
+    /// Enumerates RAM databases, pulls the ones the app's importer already
+    /// understands (contacts/calendar/tasks/memos), and rebuilds each as an
+    /// in-memory .pdb blob via PDBWriter — reusing the existing PDBFile
+    /// parser and import pipeline rather than a separate Bluetooth-specific
+    /// import path.
+    private static func performBluetoothBackup(session: DLPSession) async throws -> [Data] {
+        var files: [Data] = []
+        var start = 0
+        let supportedKinds: Set<PalmDatabaseKind> = [.address, .datebook, .todo, .memo]
+
+        while true {
+            let (databases, more) = try await session.readDBList(start: start)
+            guard !databases.isEmpty else { break }
+
+            for db in databases where !db.isResource && supportedKinds.contains(db.kind) {
+                let handle = try await session.openDB(name: db.name)
+                var records: [PDBWriter.RecordInput] = []
+                var index = 0
+                while let record = try await session.readRecordByIndex(handle: handle, index: index) {
+                    records.append(PDBWriter.RecordInput(data: record))
+                    index += 1
+                }
+                try await session.closeDB(handle: handle)
+
+                files.append(PDBWriter.write(
+                    name: db.name,
+                    type: db.type,
+                    creator: db.creator,
+                    creationDate: db.creationDate,
+                    modificationDate: db.modificationDate,
+                    records: records
+                ))
+            }
+
+            guard more, let lastIndex = databases.last?.index else { break }
+            start = lastIndex + 1
+        }
+        return files
     }
 }
